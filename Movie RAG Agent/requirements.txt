@@ -1,0 +1,10 @@
+gradio==6.33.1
+langgraph>=1.3,<2
+langchain-core>=1.9,<2
+langchain-google-genai>=4.6,<5
+# ChromaDB also runs the all-MiniLM-L6-v2 embedding model (ONNX), so no PyTorch is needed
+chromadb>=1.5,<2
+# tokenizers 1.0 removed a method ChromaDB 1.5 uses
+tokenizers<1
+numpy
+python-dotenv>=1.0
