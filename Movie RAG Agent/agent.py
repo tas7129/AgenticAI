@@ -31,10 +31,13 @@ from langgraph.prebuilt import ToolNode, tools_condition
 # ---------------------------------------------------------------------------
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"                                 # 384 numbers per text
 MODEL_DIR = Path(__file__).parent / ".model_cache"                   # downloaded once (about 80 MB)
-LLM_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")            # the agent's brain
-# Tried in order if the main model fails (for example its free quota is used up)
+# Flash-Lite answers in about a second; the bigger Flash models were timing out
+# (504) or overloaded (503) when this was tested, so they are only fallbacks.
+LLM_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")      # the agent's brain
+# Tried in order if the main model fails or is too slow
 FALLBACK_MODELS = [m.strip() for m in os.getenv(
-    "GEMINI_FALLBACK_MODELS", "gemini-3.5-flash,gemini-3.5-flash-lite").split(",") if m.strip()]
+    "GEMINI_FALLBACK_MODELS", "gemini-3.1-flash-lite,gemini-3.8-flash").split(",") if m.strip()]
+LLM_TIMEOUT = float(os.getenv("GEMINI_TIMEOUT", "20"))               # seconds per call
 TOP_K = int(os.getenv("TOP_K", "5"))                                 # movies per search
 MAX_GRAPH_STEPS = 12          # safety net: stops an agent that keeps looping
 
@@ -180,7 +183,7 @@ def build_app(llm=None):
         def gemini(name):
             # Fail fast: the library default (6 retries with growing waits) makes the app
             # look frozen when a quota is used up or a model name is wrong.
-            return ChatGoogleGenerativeAI(model=name, max_retries=0, timeout=60).bind_tools(TOOLS)
+            return ChatGoogleGenerativeAI(model=name, max_retries=0, timeout=LLM_TIMEOUT).bind_tools(TOOLS)
 
         llm_with_tools = gemini(LLM_MODEL).with_fallbacks(
             [gemini(name) for name in FALLBACK_MODELS if name != LLM_MODEL])

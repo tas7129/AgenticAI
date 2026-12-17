@@ -1,24 +1,52 @@
-"""Poster lookup and movie cards. Only for looks, not part of RAG.
+"""Poster lookup. Only for looks, not part of RAG.
 
-Tries OMDb, then TMDb, then a plain placeholder. Keys are optional and come from
-the environment (OMDB_API_KEY, TMDB_API_KEY), never from the code.
+Order: Wikipedia (free, no key) -> OMDb -> TMDb (only if you set their keys)
+-> a built-in SVG title card. Results are saved in posters_cache.json, so each
+poster is looked up once, even across restarts.
 """
 
 import html
 import json
 import os
+import threading
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache
+from pathlib import Path
 
 OMDB_KEY = os.getenv("OMDB_API_KEY", "")
 TMDB_KEY = os.getenv("TMDB_API_KEY", "")
+CACHE_FILE = Path(__file__).parent / "posters_cache.json"
+HEADERS = {"User-Agent": "MovieRAGAgent/1.0 (student project)"}
+
+_lock = threading.Lock()
+try:
+    _cache = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
+except Exception:
+    _cache = {}
 
 
 def _read_json(url):
-    with urllib.request.urlopen(url, timeout=5) as response:
+    request = urllib.request.Request(url, headers=HEADERS)
+    with urllib.request.urlopen(request, timeout=8) as response:
         return json.loads(response.read().decode())
+
+
+def _poster_from_wikipedia(title, year):
+    """The film's Wikipedia article image is almost always its poster."""
+    for page in (f"{title} ({year} film)", f"{title} (film)", title):
+        query = urllib.parse.urlencode({
+            "action": "query", "format": "json", "redirects": 1, "titles": page,
+            "prop": "pageimages", "piprop": "thumbnail", "pithumbsize": 500, "pilicense": "any",
+        })
+        try:
+            pages = _read_json("https://en.wikipedia.org/w/api.php?" + query)["query"]["pages"]
+            for info in pages.values():
+                if "thumbnail" in info:
+                    return info["thumbnail"]["source"]
+        except Exception as error:
+            print("Wikipedia poster failed for", page, "->", error)
+            return None
+    return None
 
 
 def _poster_from_omdb(title, year):
@@ -40,56 +68,44 @@ def _poster_from_tmdb(title, year):
     try:
         results = _read_json("https://api.themoviedb.org/3/search/movie?" + query).get("results", [])
         if results and results[0].get("poster_path"):
-            return "https://image.tmdb.org/t/p/w300" + results[0]["poster_path"]
+            return "https://image.tmdb.org/t/p/w500" + results[0]["poster_path"]
     except Exception as error:
         print("TMDb failed for", title, "->", error)
     return None
 
 
-def _placeholder(title):
-    """A built-in poster (an SVG data URL), so no extra website is needed."""
+def placeholder_svg(title):
+    """A built-in poster (SVG), so a card never shows a broken image."""
     words, lines = html.escape(title).split(), [""]
     for word in words:                       # wrap the title to about 14 characters a line
         if len(lines[-1]) + len(word) > 14 and lines[-1]:
             lines.append("")
         lines[-1] = (lines[-1] + " " + word).strip()
-    text = "".join(f'<tspan x="90" dy="{0 if i == 0 else 22}">{line}</tspan>'
+    text = "".join(f'<tspan x="150" dy="{0 if i == 0 else 30}">{line}</tspan>'
                    for i, line in enumerate(lines[:5]))
-    svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="267">'
-           '<rect width="100%" height="100%" fill="#1a1625"/>'
-           '<text x="90" y="40" font-size="34" text-anchor="middle">🎬</text>'
-           f'<text x="90" y="110" fill="#f5c518" font-family="sans-serif" font-size="17" '
-           f'font-weight="bold" text-anchor="middle">{text}</text></svg>')
-    return "data:image/svg+xml;charset=utf-8," + urllib.parse.quote(svg)
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450" viewBox="0 0 300 450">'
+            '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0" stop-color="#2a1f3d"/><stop offset="1" stop-color="#0f0b16"/></linearGradient></defs>'
+            '<rect width="300" height="450" fill="url(#g)"/>'
+            '<text x="150" y="150" font-size="56" text-anchor="middle">🎬</text>'
+            f'<text x="150" y="230" fill="#f5c518" font-family="Helvetica, Arial, sans-serif" font-size="24" '
+            f'font-weight="700" text-anchor="middle">{text}</text></svg>')
 
 
-@lru_cache(maxsize=256)          # each poster is looked up once per server start
 def get_poster_url(title, year):
-    return _poster_from_omdb(title, year) or _poster_from_tmdb(title, year) or _placeholder(title)
-
-
-def movies_to_html(movies, heading):
-    """One card per movie. Posters are fetched in parallel. Every value is HTML-escaped."""
-    if not movies:
-        return ""
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        posters = list(pool.map(lambda m: get_poster_url(m["title"], m["year"]), movies))
-
-    cards = []
-    for movie, poster in zip(movies, posters):
-        e = {k: html.escape(str(v)) for k, v in movie.items()}
-        genres = "".join(f'<span class="chip">{html.escape(g.strip())}</span>'
-                         for g in movie["genre"].split(","))
-        cards.append(f"""
-        <div class="movie-card">
-          <img src="{html.escape(poster)}" alt="{e['title']} poster" loading="lazy"
-               onerror="this.onerror=null;this.src='{_placeholder(movie['title'])}'">
-          <div class="movie-body">
-            <h3>{e['title']} <span class="year">({e['year']})</span></h3>
-            <div class="meta"><span class="rating">★ {e['rating']}</span>{genres}</div>
-            <p class="cast"><b>Cast:</b> {e['cast']}</p>
-            <p>{e['overview']}</p>
-            <p class="review">“{e['review']}”</p>
-          </div>
-        </div>""")
-    return f'<h2 class="cards-heading">{html.escape(heading)}</h2>' + "".join(cards)
+    """Return a poster URL, or None if no source has one (then use placeholder_svg)."""
+    key = f"{title} ({year})"
+    with _lock:
+        if key in _cache:
+            return _cache[key]
+    url = (_poster_from_wikipedia(title, year) or _poster_from_omdb(title, year)
+           or _poster_from_tmdb(title, year))
+    if url is None:                          # not found or offline: try again next time
+        return None
+    with _lock:
+        _cache[key] = url
+        try:
+            CACHE_FILE.write_text(json.dumps(_cache, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+    return url
