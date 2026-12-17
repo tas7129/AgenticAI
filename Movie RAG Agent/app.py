@@ -11,6 +11,7 @@ small FastAPI server with three endpoints the page calls:
 """
 
 import os
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -28,7 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import agent
-from posters import get_poster_url, placeholder_svg
+from posters import get_poster_url, placeholder_svg, prefetch
 
 HERE = Path(__file__).parent
 
@@ -38,6 +39,8 @@ APP = agent.build_app() if os.getenv("GOOGLE_API_KEY") else None
 print("Gemini model:", agent.LLM_MODEL, "| fallbacks:", ", ".join(agent.FALLBACK_MODELS))
 if APP is None:
     print("WARNING: GOOGLE_API_KEY is not set. Put it in the .env file next to app.py.")
+
+threading.Thread(target=prefetch, args=(agent.MOVIES,), daemon=True).start()   # posters in the background
 
 server = FastAPI(title="CineRAG")
 server.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
