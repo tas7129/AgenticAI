@@ -1,5 +1,7 @@
 # Interview Coach
 
+**Live site:** [interviewcoach-tasmai.site.je](http://interviewcoach-tasmai.site.je) (hosted on InfinityFree)
+
 An online registration app for mock interview coaching, built for Computer Science Engineering students. Students register through a three-step form, upload their resume and pick the roles and coaching areas they want. The details are saved in MySQL and shown back on a formatted confirmation page. A practice room with 23 interview questions across four tracks is included.
 
 **Stack:** HTML, CSS, JavaScript, jQuery, Bootstrap 5, PHP (no framework), MySQL.

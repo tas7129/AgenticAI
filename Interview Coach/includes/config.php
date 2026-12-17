@@ -9,14 +9,23 @@
  * hosting details there. config.local.php is ignored by git, so your database
  * password never ends up in the public GitHub repository.
  */
+$LOCAL_DB = [];
 if (file_exists(__DIR__ . '/config.local.php')) {
-    require __DIR__ . '/config.local.php';
+    // config.local.php returns an array such as ['DB_HOST' => '...', 'DB_PASS' => '...']
+    $loaded = require __DIR__ . '/config.local.php';
+    if (is_array($loaded)) { $LOCAL_DB = $loaded; }
 }
-define('DB_HOST', getenv('DB_HOST') ?: 'localhost');
-define('DB_PORT', getenv('DB_PORT') ?: '3306');
-define('DB_NAME', getenv('DB_NAME') ?: 'interview_coach');
-define('DB_USER', getenv('DB_USER') ?: 'root');
-define('DB_PASS', getenv('DB_PASS') !== false ? getenv('DB_PASS') : '');
+function db_setting($key, $default) {
+    global $LOCAL_DB;
+    if (isset($LOCAL_DB[$key])) { return $LOCAL_DB[$key]; }
+    $env = getenv($key);
+    return $env !== false ? $env : $default;
+}
+define('DB_HOST', db_setting('DB_HOST', 'localhost'));
+define('DB_PORT', db_setting('DB_PORT', '3306'));
+define('DB_NAME', db_setting('DB_NAME', 'interview_coach'));
+define('DB_USER', db_setting('DB_USER', 'root'));
+define('DB_PASS', db_setting('DB_PASS', ''));
 
 define('UPLOAD_DIR', __DIR__ . '/../uploads/');
 define('MAX_UPLOAD_BYTES', 2 * 1024 * 1024); // 2 MB
