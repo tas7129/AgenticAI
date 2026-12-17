@@ -1,7 +1,7 @@
 """Movie RAG Agent: a Gradio web app around the LangGraph agent in agent.py.
 
 Run locally:   python app.py     (needs GOOGLE_API_KEY, see .env.example)
-On Hugging Face Spaces this file is started automatically.
+On Render the start command is also `python app.py` (see README).
 """
 
 import html
@@ -136,4 +136,8 @@ with gr.Blocks(title="Movie RAG Agent") as demo:
     chatbot.clear(new_chat, None, [chatbot, cards_view, steps_view, thread_id])   # the bin icon
 
 if __name__ == "__main__":
-    demo.queue(default_concurrency_limit=4).launch(theme=THEME, css=CSS)
+    # Render (and most hosts) tell the app which port to use through $PORT.
+    port = int(os.getenv("PORT", "7860"))
+    host = "0.0.0.0" if os.getenv("PORT") else "127.0.0.1"
+    demo.queue(default_concurrency_limit=2).launch(
+        server_name=host, server_port=port, theme=THEME, css=CSS, show_error=True)

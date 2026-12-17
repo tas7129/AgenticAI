@@ -19,6 +19,7 @@ import re
 from pathlib import Path
 
 import chromadb
+import numpy as np
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import MemorySaver
@@ -28,7 +29,8 @@ from langgraph.prebuilt import ToolNode, tools_condition
 # ---------------------------------------------------------------------------
 # Settings (all can be changed with environment variables / host secrets)
 # ---------------------------------------------------------------------------
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")   # 384 numbers per text
+EMBEDDING_MODEL = "all-MiniLM-L6-v2"                                 # 384 numbers per text
+MODEL_DIR = Path(__file__).parent / ".model_cache"                   # downloaded once (about 80 MB)
 LLM_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")            # the agent's brain
 TOP_K = int(os.getenv("TOP_K", "5"))                                 # movies per search
 MAX_GRAPH_STEPS = 12          # safety net: stops an agent that keeps looping
@@ -54,11 +56,27 @@ _embedder = None
 _collection = None
 
 
+class MiniLMEmbedder:
+    """all-MiniLM-L6-v2, the same model SentenceTransformer uses, run with ONNX Runtime.
+
+    ChromaDB already ships this, so we do not need PyTorch (about 700 MB less to
+    install, and the app fits in a 512 MB free server). Vectors come out normalized.
+    """
+
+    def __init__(self):
+        from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2
+        ONNXMiniLM_L6_V2.DOWNLOAD_PATH = MODEL_DIR / EMBEDDING_MODEL
+        self._embed = ONNXMiniLM_L6_V2(preferred_providers=["CPUExecutionProvider"])
+
+    def encode(self, texts, normalize_embeddings=True):
+        # One text at a time: a big batch makes ONNX Runtime reserve ~300 MB extra memory.
+        return np.array([self._embed([text])[0] for text in texts], dtype=np.float32)
+
+
 def get_embedder():
     global _embedder
     if _embedder is None:
-        from sentence_transformers import SentenceTransformer
-        _embedder = SentenceTransformer(EMBEDDING_MODEL)
+        _embedder = MiniLMEmbedder()
     return _embedder
 
 
