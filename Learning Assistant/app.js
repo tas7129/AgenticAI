@@ -1,6 +1,7 @@
 (() => {
   const STORE_KEY = 'studywise-state-v3';
-  let state = loadState();
+  let state = cleanState(loadState());
+  localStorage.setItem(STORE_KEY, JSON.stringify(state));
   let selectedTopic = firstUnlocked();
   let quiz = null;
   let flashIndex = 0;
@@ -17,6 +18,13 @@
     } catch {}
     return { courses:[], currentCourseId:null, minutes:0, streak:1, lastDay:new Date().toDateString() };
   }
+  function cleanState(s) {
+    // Loading/error flags are only meaningful while the page is open; a saved one would leave a spinner stuck forever.
+    (s.courses||[]).forEach(c=>(c.topics||[]).forEach(t=>{if(t.ai)Object.keys(t.ai).forEach(k=>{if(/(Loading|Error)$/.test(k)||k==='loading'||k==='error')delete t.ai[k];});}));
+    const today=new Date().toDateString(),yesterday=new Date(Date.now()-864e5).toDateString();
+    if(s.lastDay!==today){s.streak=s.lastDay===yesterday?(s.streak||1)+1:1;s.lastDay=today;}
+    return s;
+  }
   function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
   function course() { return state.courses.find(c=>c.id===state.currentCourseId) || state.courses[0] || {id:null,title:'Your study path',topics:[]}; }
   function topics() { return course().topics; }
@@ -27,7 +35,7 @@
   function safe(s='') { return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   function markdown(s='') {
     return String(s).split('\n').map(line=>{
-      let x=safe(line).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>');
+      let x=safe(line).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g,'$1<em>$2</em>');
       if(/^### /.test(x))return `<h4>${x.slice(4)}</h4>`;
       if(/^## /.test(x))return `<h3>${x.slice(3)}</h3>`;
       if(/^# /.test(x))return `<h2>${x.slice(2)}</h2>`;
@@ -38,7 +46,10 @@
   }
   function toast(message) { const el=document.getElementById('toast');el.textContent=message;el.classList.add('show');clearTimeout(toastTimeout);toastTimeout=setTimeout(()=>el.classList.remove('show'),2400); }
   function sourceSentences(t) {
-    return String(t.notes||'').replace(/\[(?:Page \d+|Section: [^\]]+)\]/g,'').split(/(?<=[.!?])\s+|\n+/).map(s=>s.replace(/\s+/g,' ').trim()).filter(s=>s.length>30);
+    const lines=String(t.notes||'').split(/\n+/).map(l=>l.replace(/\[(?:Page \d+|Section: [^\]]+)\]/g,'').replace(/\s+/g,' ').trim()).filter(Boolean);
+    const joined=[];
+    lines.forEach(l=>{const prev=joined[joined.length-1];if(prev&&!/[.!?:;]["')\]]?$/.test(prev)&&/^[a-z(,]/.test(l))joined[joined.length-1]=`${prev} ${l}`;else joined.push(l);});
+    return joined.join('\n').split(/(?<=[.!?])\s+|\n+/).map(s=>s.trim()).filter(s=>s.length>30);
   }
   function relevantSentences(t,query,limit=6) {
     const sentences=sourceSentences(t),words=String(query||'').toLowerCase().match(/[a-z0-9]{4,}/g)||[];
@@ -56,17 +67,25 @@
     out+='\n\n*Built locally from your source text. This tool reorganizes and simplifies the extracted material; it does not add outside facts.*';
     return out;
   }
+  const STOP=new Set('about above after again against because before being below between could does doing during each from further have having here into itself more most other ought same should some such than that their theirs them then there these they this those through under until very were what when where which while whom with would your yours also only used using uses many much will been within without known called'.split(' '));
+  function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+  function keyTerm(s){
+    const words=(s.match(/[A-Za-z][A-Za-z-]{4,}/g)||[]).filter(w=>!STOP.has(w.toLowerCase()));
+    return words.sort((a,b)=>b.length-a.length)[0]||null;
+  }
+  function blankOut(s,term){return s.replace(new RegExp(`\\b${term.replace(/[-]/g,'\\-')}\\b`),'_____');}
   function makeLocalQuiz(t) {
-    const pool=sourceSentences(t).filter(s=>s.length<260).slice(0,30);
-    if(pool.length<4)throw new Error('There is not enough readable text for a reliable quiz. Add more notes or upload a text-based PDF with at least four clear statements.');
-    const questions=[];
-    for(let n=0;n<8;n++){
-      const correctIndex=n%pool.length,correct=pool[correctIndex],others=[];
-      for(let step=1;step<pool.length&&others.length<3;step++){const candidate=pool[(correctIndex+step)%pool.length];if(candidate!==correct&&!others.includes(candidate))others.push(candidate);}
-      if(others.length<3)break;
-      const options=[correct,...others],shift=(n*3)%4;for(let k=0;k<shift;k++)options.push(options.shift());
-      const answerIndex=options.indexOf(correct),opening=correct.split(/[,:;]/)[0].slice(0,76);
-      questions.push({question:`Which statement in your notes explains “${opening}…”?`,options,answerIndex,explanation:`This is the matching statement from your uploaded material. ${correct.match(/\[Page \d+\]/)?.[0]||''}`,concept:opening});
+    const pool=sourceSentences(t).filter(s=>s.length<260).slice(0,40).map(s=>({s,term:keyTerm(s)})).filter(x=>x.term);
+    const terms=[...new Set(pool.map(x=>x.term.toLowerCase()))];
+    if(pool.length<4||terms.length<4)throw new Error('There is not enough readable text for a reliable quiz. Add more notes or upload a text-based PDF with at least four clear statements.');
+    const questions=[],used=new Set();
+    for(const item of shuffle(pool)){
+      if(questions.length>=8)break;
+      const key=item.term.toLowerCase();if(used.has(key))continue;used.add(key);
+      const stem=w=>w.toLowerCase().replace(/(es|s)$/,''),distractors=shuffle(pool.map(x=>x.term).filter(w=>stem(w)!==stem(item.term))).filter((w,i,a)=>a.findIndex(v=>stem(v)===stem(w))===i).slice(0,3);
+      if(distractors.length<3)continue;
+      const options=shuffle([item.term,...distractors]);
+      questions.push({question:`Fill in the blank from your notes: “${blankOut(item.s,item.term)}”`,options,answerIndex:options.indexOf(item.term),explanation:`Your notes say: “${item.s}”`,concept:item.s});
     }
     if(questions.length<3)throw new Error('Add a little more source text to make a useful quiz.');
     return {questions};
@@ -83,7 +102,7 @@
       return `## Review the ideas to strengthen\n\n${use.map((s,i)=>`### ${i+1}. Read, then recall\n${s}\n\n**Check yourself:** Close the notes and explain this idea in your own words. What key term or relationship does the sentence describe?`).join('\n\n')}\n\nCompare your explanation with the original sentence and note what you missed.`;
     }
     if(mode==='flashcards'){
-      const cards=sentences.filter(s=>s.length<280).slice(0,12).map((s,i)=>({front:`Explain this idea from your notes (${i+1})`,back:s}));
+      const cards=sentences.filter(s=>s.length<280).slice(0,12).map(s=>{const term=keyTerm(s);return term?{front:`What completes this? ${blankOut(s,term)}`,back:`${term}. ${s}`}:{front:`Explain in your own words: ${s.split(/[,:;]/)[0]}…`,back:s};});
       if(cards.length<3)throw new Error('There is not enough readable text for flashcards. Add more notes to this topic.');
       return {cards};
     }
@@ -139,7 +158,7 @@
     const t=topics()[selectedTopic];
     if(!t){host.innerHTML='<div class="empty-state">Add a study path, then your sourced lesson will appear here.</div>';return;}
     t.ai=t.ai||{};
-    host.innerHTML=`<div class="lesson-kicker">TOPIC ${String(selectedTopic+1).padStart(2,'0')} · ${mastered(t)?'MASTERED':'YOUR MATERIAL ONLY'}</div><div class="lesson-title-row"><h2>${safe(t.title)}</h2><button id="askShortcut" class="button light">Ask a question</button></div><div class="lesson-tabs"><button class="lesson-tab ${t.activeTab==='ask'?'':'active'}" data-tab="lesson">Lesson</button><button class="lesson-tab ${t.activeTab==='ask'?'active':''}" data-tab="ask">Ask the tutor</button>${t.ai.targeted?'<button class="lesson-tab" data-tab="targeted">Targeted review</button>':''}</div><div id="lessonOutput"></div><div class="lesson-actions"><button id="quizStart" class="button primary">Take a mastery quiz</button><span class="helper">Two scores of 80% or more unlock the next topic.</span></div>`;
+    host.innerHTML=`<div class="lesson-kicker">TOPIC ${String(selectedTopic+1).padStart(2,'0')} · ${mastered(t)?'MASTERED':'YOUR MATERIAL ONLY'}</div><div class="lesson-title-row"><h2>${safe(t.title)}</h2><button id="askShortcut" class="button light">Ask a question</button></div><div class="lesson-tabs"><button class="lesson-tab ${!t.activeTab||t.activeTab==='lesson'?'active':''}" data-tab="lesson">Lesson</button><button class="lesson-tab ${t.activeTab==='ask'?'active':''}" data-tab="ask">Ask the tutor</button>${t.ai.targeted||t.ai.targetedLoading?`<button class="lesson-tab ${t.activeTab==='targeted'?'active':''}" data-tab="targeted">Targeted review</button>`:''}</div><div id="lessonOutput"></div><div class="lesson-actions"><button id="quizStart" class="button primary">Take a mastery quiz</button><span class="helper">Two scores of 80% or more unlock the next topic.</span></div>`;
     host.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{t.activeTab=b.dataset.tab;renderLesson();});
     document.getElementById('askShortcut').onclick=()=>{t.activeTab='ask';renderLesson();};
     document.getElementById('quizStart').onclick=()=>startQuiz(t);
@@ -163,8 +182,8 @@
   function loadingPanel(text){return `<div class="ai-loading"><span class="pulse"></span>${safe(text)}</div>`;}
   function errorPanel(message){return `<div class="ai-error"><b>This activity needs more source text.</b><p>${safe(message)}</p><button class="button light" data-retry>Try again</button></div>`;}
   function bindErrorButtons(host,retry){host.querySelector('[data-retry]')?.addEventListener('click',retry);}
-  async function loadLesson(t,refresh=false){t.ai=t.ai||{};if(t.ai.loading)return;t.ai.loading=true;t.ai.error='';renderLessonOutput(t);try{const d=await requestTutor('lesson',t);t.ai.lesson=d.result;save();}catch(e){t.ai.error=e.message;}finally{t.ai.loading=false;if(topics()[selectedTopic]===t)renderLessonOutput(t);if(t.ai.error){const host=document.getElementById('lessonOutput');bindErrorButtons(host,()=>loadLesson(t,true));}}}
-  async function loadTargeted(t,weak){t.ai.targetedLoading=true;t.activeTab='targeted';renderLesson();try{const d=await requestTutor('targeted',t,{weakAreas:weak});t.ai.targeted=d.result;save();}catch(e){t.ai.targeted=`**Tutor unavailable**\n\n${e.message}`;}finally{t.ai.targetedLoading=false;if(topics()[selectedTopic]===t)renderLesson();}}
+  async function loadLesson(t,refresh=false){t.ai=t.ai||{};if(t.ai.loading)return;t.ai.loading=true;t.ai.error='';renderLessonOutput(t);try{const d=await requestTutor('lesson',t);t.ai.lesson=d.result;}catch(e){t.ai.error=e.message;}finally{t.ai.loading=false;save();if(topics()[selectedTopic]===t)renderLessonOutput(t);if(t.ai.error){const host=document.getElementById('lessonOutput');bindErrorButtons(host,()=>loadLesson(t,true));}}}
+  async function loadTargeted(t,weak){t.ai.targetedLoading=true;t.activeTab='targeted';renderLesson();try{const d=await requestTutor('targeted',t,{weakAreas:weak});t.ai.targeted=d.result;}catch(e){t.ai.targeted=`**Tutor unavailable**\n\n${e.message}`;}finally{t.ai.targetedLoading=false;save();if(topics()[selectedTopic]===t)renderLesson();}}
 
   function renderRevisionList(){
     const host=document.getElementById('revisionCards'),workspace=document.getElementById('revisionWorkspace');host.hidden=false;workspace.hidden=true;
@@ -174,7 +193,7 @@
   function revisionKey(mode){return mode==='quick'?'quickTeach':mode;}
   async function openRevision(index,mode){
     selectedTopic=index;const t=topics()[index],workspace=document.getElementById('revisionWorkspace');workspace.hidden=false;document.getElementById('revisionCards').hidden=true;flashIndex=0;flashBack=false;renderRevisionWorkspace(t,mode);const key=revisionKey(mode);if(t.ai?.[key])return;t.ai=t.ai||{};t.ai[key+'Loading']=true;t.ai[key+'Error']='';
-    try{const d=await requestTutor(mode==='quick'?'lesson':mode,t);t.ai[key]=d.result;save();}catch(e){t.ai[key+'Error']=e.message;}finally{t.ai[key+'Loading']=false;renderRevisionWorkspace(t,mode);}
+    try{const d=await requestTutor(mode==='quick'?'lesson':mode,t);t.ai[key]=d.result;}catch(e){t.ai[key+'Error']=e.message;}finally{t.ai[key+'Loading']=false;save();renderRevisionWorkspace(t,mode);}
   }
   function renderRevisionWorkspace(t,mode){
     const host=document.getElementById('revisionWorkspace'),key=revisionKey(mode),data=t.ai?.[key];host.hidden=false;document.getElementById('revisionCards').hidden=true;
@@ -185,7 +204,7 @@
     else if(mode==='quick')body=`<div class="ai-prose">${markdown(data)}</div>`;
     else if(mode==='flashcards'){
       const cards=data.cards||[],card=cards[flashIndex]||{};
-      body=`<p class="eyebrow">FLASHCARD ${flashIndex+1} OF ${cards.length}</p><button id="flipCard" class="flashcard"><span>${flashBack?'ANSWER':'PROMPT'}</span><strong>${safe(flashBack?card.back:card.front)}</strong><small>Click to ${flashBack?'see the prompt':'reveal the answer'}</small></button><div class="flash-controls"><button id="prevCard" class="button light" ${flashIndex===0?'disabled':''}>← Previous</button><button id="markKnown" class="button light">Mark as known</button><button id="nextCard" class="button primary" ${flashIndex>=cards.length-1?'disabled':''}>Next →</button></div><p class="helper center">${t.knownCards||0} cards marked as known</p>`;
+      body=`<p class="eyebrow">FLASHCARD ${flashIndex+1} OF ${cards.length}</p><button id="flipCard" class="flashcard ${flashBack?'flipped':''}"><span>${flashBack?'ANSWER':'PROMPT'}</span><strong>${safe(flashBack?card.back:card.front)}</strong><small>Click to ${flashBack?'see the prompt':'reveal the answer'}</small></button><div class="flash-controls"><button id="prevCard" class="button light" ${flashIndex===0?'disabled':''}>← Previous</button><button id="markKnown" class="button light">Mark as known</button><button id="nextCard" class="button primary" ${flashIndex>=cards.length-1?'disabled':''}>Next →</button></div><p class="helper center">${t.knownCards||0} cards marked as known</p>`;
     } else {
       const nodes=data.nodes||[];body=`<p class="eyebrow">CONCEPT FLOW · ${safe(data.title||t.title)}</p><div class="flowchart">${nodes.map((n,i)=>`<div class="flow-node"><span>${i+1}</span><div><b>${safe(n.label)}</b><p>${safe(n.detail||'')}</p></div></div>${i<nodes.length-1?`<div class="flow-arrow">↓ ${safe((data.edges||[]).find(e=>e.from===i&&e.to===i+1)?.label||'leads to')}</div>`:''}`).join('')}</div>`;
     }
@@ -217,8 +236,8 @@
     document.getElementById('quizNext').onclick=()=>{if(!quiz.locked){quiz.locked=true;quiz.answers.push(quiz.selected===q[2]);renderQuestion();}else if(quiz.index<quiz.questions.length-1){quiz.index++;quiz.selected=null;quiz.locked=false;renderQuestion();}else showResults();};
   }
   function showResults(){
-    const t=quiz.topic,q=quiz.questions,score=Math.round(quiz.answers.filter(Boolean).length/q.length*100);t.best=Math.max(t.best||0,score);t.passes=score>=80?(t.passes||0)+1:0;state.minutes=(state.minutes||0)+q.length;save();
-    const isDone=mastered(t),missed=quiz.answers.map((ok,i)=>ok?null:q[i][4]||q[i][3]||q[i][0]).filter(Boolean);
+    const t=quiz.topic,q=quiz.questions,score=Math.round(quiz.answers.filter(Boolean).length/q.length*100);t.best=Math.max(t.best||0,score);const wasMastered=mastered(t);t.passes=score>=80?(t.passes||0)+1:wasMastered?t.passes:0;state.minutes=(state.minutes||0)+q.length;save();
+    const isDone=mastered(t)&&score>=80,missed=quiz.answers.map((ok,i)=>ok?null:q[i][4]||q[i][3]||q[i][0]).filter(Boolean);
     document.getElementById('quizBody').innerHTML=`<div class="quiz-result"><div class="result-icon">${isDone?'✦':score>=80?'✓':'↻'}</div><p class="eyebrow">${isDone?'TOPIC MASTERED':score>=80?'MASTERY CHECK PASSED':'KEEP PRACTISING'}</p><h2>${isDone?'Well done.':score>=80?'You’re getting there.':'Let’s strengthen a few ideas.'}</h2><div class="result-score">${score}%</div><p>${isDone?'You passed two checks and unlocked the next topic.':score>=80?'One more score of 80% or higher confirms mastery.':'Review the missed ideas and try again. The next topic remains locked.'}</p></div>${missed.length?`<div class="callout"><b>Review these ideas</b><ul>${missed.map(x=>`<li>${safe(x)}</li>`).join('')}</ul><button id="targetedButton" class="button light">Teach me these again</button></div>`:''}<div class="quiz-controls"><button id="closeResult" class="button light">Close</button><button id="continueResult" class="button primary">${score<80?'Try again':'Continue'}</button></div>`;
     document.getElementById('closeResult').onclick=()=>{document.getElementById('quizDialog').close();render();};
     document.getElementById('continueResult').onclick=()=>{document.getElementById('quizDialog').close();if(score<80)startQuiz(t);else{if(isDone)selectedTopic=Math.min(selectedTopic+1,topics().length-1);render();toast(isDone?'Next topic unlocked!':'One more strong check-in will confirm mastery.');}};
@@ -232,7 +251,8 @@
   }
   function addPath(title,topic){const entry={id:`course-${Date.now()}`,title,topics:[topic]};state.courses.push(entry);state.currentCourseId=entry.id;selectedTopic=0;save();render();go('learn');}
   function addTopic(title,notes=''){
-    title=title.trim();if(!title)return;
+    title=title.trim();if(!title){toast('Give the topic a name first.');return;}
+    document.getElementById('topicName').value='';document.getElementById('topicNotes').value='';
     if(!state.courses.length){addPath(title,makeTopic(title,notes));document.getElementById('topicDialog').close();return;}
     course().topics.push(makeTopic(title,notes));selectedTopic=course().topics.length-1;save();document.getElementById('topicDialog').close();render();go('learn');toast('Topic added to this study path.');
   }
@@ -274,14 +294,14 @@
   }
 
   function exportProgress(){const blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='studywise-progress.json';a.click();URL.revokeObjectURL(url);toast('Progress backup downloaded.');}
-  async function importProgress(file){try{const data=JSON.parse(await file.text());if(!Array.isArray(data.courses))throw new Error('This file does not contain Studywise progress.');state=data;if(!state.courses.some(c=>c.id===state.currentCourseId))state.currentCourseId=state.courses[0]?.id||null;save();selectedTopic=firstUnlocked();render();toast('Progress imported successfully.');}catch(e){toast(e.message||'Could not import that file.');}}
+  async function importProgress(file){try{const data=JSON.parse(await file.text());if(!Array.isArray(data.courses))throw new Error('This file does not contain Studywise progress.');state=cleanState(data);if(!state.courses.some(c=>c.id===state.currentCourseId))state.currentCourseId=state.courses[0]?.id||null;save();selectedTopic=firstUnlocked();render();toast('Progress imported successfully.');}catch(e){toast(e.message||'Could not import that file.');}}
 
   document.querySelectorAll('.nav-item').forEach(b=>b.onclick=()=>go(b.dataset.view));
   document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));
   document.getElementById('uploadTop').onclick=openUpload;document.getElementById('sideAdd').onclick=openUpload;
   document.getElementById('courseSelect').onchange=e=>{state.currentCourseId=e.target.value;selectedTopic=firstUnlocked();save();render();};
   document.getElementById('addTopicButton').onclick=()=>document.getElementById('topicDialog').showModal();
-  document.getElementById('createManual').onclick=()=>{const title=document.getElementById('manualCourse').value.trim();if(title){addPath(title,makeTopic(title));document.getElementById('manualCourse').value='';document.getElementById('uploadDialog').close();}};
+  document.getElementById('createManual').onclick=()=>{const title=document.getElementById('manualCourse').value.trim();if(title){addPath(title,makeTopic(title));document.getElementById('manualCourse').value='';document.getElementById('uploadDialog').close();}else toast('Type a name for the study path first.');};
   document.getElementById('saveTopic').onclick=()=>addTopic(document.getElementById('topicName').value,document.getElementById('topicNotes').value);
   document.getElementById('fileInput').onchange=e=>{const f=e.target.files[0];if(f)importFile(f);e.target.value='';};
   const drop=document.getElementById('dropZone');drop.ondragover=e=>{e.preventDefault();drop.style.background='#eef5ec';};drop.ondragleave=()=>drop.style.background='';drop.ondrop=e=>{e.preventDefault();drop.style.background='';const f=e.dataTransfer.files[0];if(f)importFile(f);};
