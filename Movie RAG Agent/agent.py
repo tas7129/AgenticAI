@@ -165,8 +165,8 @@ INSTRUCTION = (
     "Use your tools to look up movies before recommending or describing any movie. "
     "You may call the tools more than once, for example with a reworded query if the first results are weak. "
     "Answer using ONLY movies that the tools returned in this conversation, and never invent details. "
-    "When recommending, pick the best 3 (fewer if fewer fit), write each title in **bold** exactly as the tool "
-    "wrote it, and give one short reason for each. "
+    "When recommending, pick up to 3 movies that really fit (only the ones that fit, and never say a number "
+    "you do not list), write each title in **bold** exactly as the tool wrote it, and give one short reason for each. "
     "If the tool results do not contain the answer, say so honestly. "
     "For small talk such as greetings, answer briefly without using the tools."
 )

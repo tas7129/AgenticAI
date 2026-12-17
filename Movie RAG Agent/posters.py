@@ -8,6 +8,7 @@ poster is looked up once, even across restarts.
 import html
 import json
 import os
+import ssl
 import threading
 import urllib.parse
 import urllib.request
@@ -18,6 +19,12 @@ TMDB_KEY = os.getenv("TMDB_API_KEY", "")
 CACHE_FILE = Path(__file__).parent / "posters_cache.json"
 HEADERS = {"User-Agent": "MovieRAGAgent/1.0 (student project)"}
 
+try:                     # macOS Python often lacks root certificates; certifi brings its own
+    import certifi
+    SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+except ImportError:
+    SSL_CONTEXT = ssl.create_default_context()
+
 _lock = threading.Lock()
 try:
     _cache = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
@@ -27,7 +34,7 @@ except Exception:
 
 def _read_json(url):
     request = urllib.request.Request(url, headers=HEADERS)
-    with urllib.request.urlopen(request, timeout=8) as response:
+    with urllib.request.urlopen(request, timeout=8, context=SSL_CONTEXT) as response:
         return json.loads(response.read().decode())
 
 

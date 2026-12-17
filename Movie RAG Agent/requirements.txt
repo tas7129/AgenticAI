@@ -9,3 +9,4 @@ chromadb>=1.5,<2
 tokenizers<1
 numpy
 python-dotenv>=1.0
+certifi
