@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CineRAG · Agentic Movie Assistant</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="glow glow-1"></div>
+  <div class="glow glow-2"></div>
+
+  <header class="nav">
+    <a class="brand" href="/" aria-label="CineRAG home">
+      <span class="brand-icon">🎬</span>
+      <span class="brand-name">Cine<span>RAG</span></span>
+    </a>
+    <nav class="nav-actions">
+      <button class="ghost" id="howBtn" type="button">How it works</button>
+      <button class="ghost" id="newChatBtn" type="button">＋ New chat</button>
+    </nav>
+  </header>
+
+  <!-- Landing view -->
+  <main id="landing" class="landing">
+    <p class="eyebrow">LangGraph · ChromaDB · Gemini</p>
+    <h1>What do you feel like<br><em>watching tonight?</em></h1>
+    <p class="lead">Describe a mood, a plot, an actor or a movie you loved. An AI agent searches the
+      collection, decides if it needs to search again, and recommends only films it actually found.</p>
+
+    <form class="search big" data-form>
+      <input type="text" placeholder="Something like Interstellar, but shorter and more hopeful…"
+             autocomplete="off" maxlength="500" aria-label="Your question">
+      <button type="submit" class="primary">Ask <span aria-hidden="true">→</span></button>
+    </form>
+
+    <div class="chips" id="chips"></div>
+
+    <section class="browse">
+      <div class="section-head">
+        <h2>In the collection</h2>
+        <span class="muted" id="countLabel"></span>
+      </div>
+      <div class="rail" id="rail"></div>
+    </section>
+  </main>
+
+  <!-- Conversation view -->
+  <main id="workspace" class="workspace hidden">
+    <section class="chat-panel">
+      <div class="messages" id="messages"></div>
+      <form class="search" data-form>
+        <input type="text" placeholder="Ask a follow-up, e.g. “which of those is the oldest?”"
+               autocomplete="off" maxlength="500" aria-label="Your question">
+        <button type="submit" class="primary">Ask</button>
+      </form>
+    </section>
+
+    <section class="results-panel">
+      <div class="section-head">
+        <h2 id="resultsLabel">Recommendations</h2>
+        <span class="muted" id="resultsMeta"></span>
+      </div>
+      <div class="path" id="path"></div>
+      <div class="grid" id="grid">
+        <div class="empty">Ask a question and the agent's picks will appear here.</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- How it works -->
+  <dialog id="howDialog">
+    <form method="dialog" class="how">
+      <h2>How the agent works</h2>
+      <pre class="diagram">START
+  │
+  ▼
+agent (Gemini) ── needs a tool? ──▶ tools
+  ▲                                   │
+  └──────── results come back ────────┘
+  │
+  ▼ no more tool calls
+ END  (the answer)</pre>
+      <ul>
+        <li><b>Retrieval:</b> the 32 movies are turned into vectors with <code>all-MiniLM-L6-v2</code> and stored in an in-memory <b>ChromaDB</b> collection.</li>
+        <li><b>Tools:</b> <code>search_movies</code> finds films by meaning, <code>top_rated_movies</code> lists the best of a genre.</li>
+        <li><b>Agent:</b> a <b>LangGraph</b> graph where Gemini chooses the next step: call a tool, call it again with better words, or answer.</li>
+        <li><b>Grounding:</b> Gemini may only recommend movies the tools returned.</li>
+        <li><b>Memory:</b> each browser tab is its own conversation, so follow-up questions work.</li>
+      </ul>
+      <button class="primary" value="close">Got it</button>
+    </form>
+  </dialog>
+
+  <template id="cardTemplate">
+    <article class="card">
+      <div class="poster">
+        <img alt="" loading="lazy">
+        <span class="rating"></span>
+      </div>
+      <div class="card-body">
+        <h3></h3>
+        <div class="genres"></div>
+        <p class="overview"></p>
+        <p class="cast"></p>
+        <p class="review"></p>
+      </div>
+    </article>
+  </template>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

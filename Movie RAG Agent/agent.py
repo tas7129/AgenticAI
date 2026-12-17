@@ -31,7 +31,13 @@ from langgraph.prebuilt import ToolNode, tools_condition
 # ---------------------------------------------------------------------------
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"                                 # 384 numbers per text
 MODEL_DIR = Path(__file__).parent / ".model_cache"                   # downloaded once (about 80 MB)
-LLM_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")            # the agent's brain
+# Flash-Lite answers in about a second; the bigger Flash models were timing out
+# (504) or overloaded (503) when this was tested, so they are only fallbacks.
+LLM_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")      # the agent's brain
+# Tried in order if the main model fails or is too slow
+FALLBACK_MODELS = [m.strip() for m in os.getenv(
+    "GEMINI_FALLBACK_MODELS", "gemini-3.1-flash-lite,gemini-3.8-flash").split(",") if m.strip()]
+LLM_TIMEOUT = float(os.getenv("GEMINI_TIMEOUT", "20"))               # seconds per call
 TOP_K = int(os.getenv("TOP_K", "5"))                                 # movies per search
 MAX_GRAPH_STEPS = 12          # safety net: stops an agent that keeps looping
 
@@ -159,8 +165,8 @@ INSTRUCTION = (
     "Use your tools to look up movies before recommending or describing any movie. "
     "You may call the tools more than once, for example with a reworded query if the first results are weak. "
     "Answer using ONLY movies that the tools returned in this conversation, and never invent details. "
-    "When recommending, pick the best 3 (fewer if fewer fit), write each title in **bold** exactly as the tool "
-    "wrote it, and give one short reason for each. "
+    "When recommending, pick up to 3 movies that really fit (only the ones that fit, and never say a number "
+    "you do not list), write each title in **bold** exactly as the tool wrote it, and give one short reason for each. "
     "If the tool results do not contain the answer, say so honestly. "
     "For small talk such as greetings, answer briefly without using the tools."
 )
@@ -173,8 +179,16 @@ def build_app(llm=None):
     """Compile the LangGraph app. Pass `llm` to swap the model (used by the tests)."""
     if llm is None:
         from langchain_google_genai import ChatGoogleGenerativeAI
-        llm = ChatGoogleGenerativeAI(model=LLM_MODEL, temperature=0.3)
-    llm_with_tools = llm.bind_tools(TOOLS)
+
+        def gemini(name):
+            # Fail fast: the library default (6 retries with growing waits) makes the app
+            # look frozen when a quota is used up or a model name is wrong.
+            return ChatGoogleGenerativeAI(model=name, max_retries=0, timeout=LLM_TIMEOUT).bind_tools(TOOLS)
+
+        llm_with_tools = gemini(LLM_MODEL).with_fallbacks(
+            [gemini(name) for name in FALLBACK_MODELS if name != LLM_MODEL])
+    else:
+        llm_with_tools = llm.bind_tools(TOOLS)
 
     def agent_node(state: MessagesState):
         """Ask the LLM what to do next: call a tool, or answer."""
