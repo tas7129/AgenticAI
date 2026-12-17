@@ -6,6 +6,7 @@ On Render the start command is also `python app.py` (see README).
 
 import html
 import os
+import time
 import uuid
 
 import gradio as gr
@@ -39,27 +40,38 @@ def steps_to_html(steps):
     return f'<ol class="steps">{items}</ol>'
 
 
-def respond(message, history, thread_id):
-    """Runs when the user sends a message. Returns the updated chat, cards, steps and thread id."""
+def add_question(message, history):
+    """Show the question in the chat right away, before the agent starts working."""
     message = (message or "").strip()
+    if not message:
+        return gr.skip(), history, ""
+    return "", history + [{"role": "user", "content": message}], message
+
+
+def respond(message, history, thread_id):
+    """Runs the agent. Returns the updated chat, cards, steps and thread id."""
     thread_id = thread_id or str(uuid.uuid4())        # one conversation per browser tab
     if not message:
-        return "", history, gr.skip(), gr.skip(), thread_id
-
-    history = history + [{"role": "user", "content": message}]
+        return history, gr.skip(), gr.skip(), thread_id
 
     if APP is None:
-        reply = ("The app has no Gemini API key yet. Add a secret named `GOOGLE_API_KEY` "
-                 "in the host's settings (or in a local `.env` file) and restart.")
-        return "", history + [{"role": "assistant", "content": reply}], gr.skip(), "", thread_id
+        reply = ("The app has no Gemini API key yet. Put `GOOGLE_API_KEY=your-key` in the "
+                 "`.env` file next to app.py (or in the host's secrets) and restart.")
+        return history + [{"role": "assistant", "content": reply}], gr.skip(), "", thread_id
 
+    print(f"\nQuestion: {message}")
+    started = time.time()
     try:
         answer, found, steps = agent.ask(APP, message, thread_id)
     except Exception as error:                          # quota, wrong model name, network...
-        print("Agent error:", repr(error))
-        reply = ("Sorry, the agent hit an error talking to Gemini. "
-                 f"Details: `{type(error).__name__}: {str(error)[:300]}`")
-        return "", history + [{"role": "assistant", "content": reply}], gr.skip(), "", thread_id
+        print(f"Agent error after {time.time() - started:.1f}s:", repr(error)[:1000])
+        reply = ("Sorry, the agent hit an error talking to Gemini "
+                 f"(model `{agent.LLM_MODEL}`). Details: `{type(error).__name__}: {str(error)[:400]}`")
+        return history + [{"role": "assistant", "content": reply}], gr.skip(), "", thread_id
+
+    for step in steps:
+        print("  ", step)
+    print(f"   done in {time.time() - started:.1f}s")
 
     picked = agent.pick_recommended(answer, found)
     if picked:
@@ -69,8 +81,7 @@ def respond(message, history, thread_id):
     else:
         cards = gr.skip()                               # e.g. "hello": keep the old cards
 
-    history = history + [{"role": "assistant", "content": answer}]
-    return "", history, cards, steps_to_html(steps), thread_id
+    return history + [{"role": "assistant", "content": answer}], cards, steps_to_html(steps), thread_id
 
 
 def new_chat():
@@ -129,9 +140,10 @@ with gr.Blocks(title="Movie RAG Agent") as demo:
         with gr.Column(scale=6):
             cards_view = gr.HTML(EMPTY_CARDS)
 
-    outputs = [box, chatbot, cards_view, steps_view, thread_id]
-    box.submit(respond, [box, chatbot, thread_id], outputs)
-    send.click(respond, [box, chatbot, thread_id], outputs)
+    pending = gr.State("")                              # the question waiting for an answer
+    for trigger in (box.submit, send.click):
+        trigger(add_question, [box, chatbot], [box, chatbot, pending], queue=False).then(
+            respond, [pending, chatbot, thread_id], [chatbot, cards_view, steps_view, thread_id])
     clear.click(new_chat, None, [chatbot, cards_view, steps_view, thread_id])
     chatbot.clear(new_chat, None, [chatbot, cards_view, steps_view, thread_id])   # the bin icon
 
